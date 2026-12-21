@@ -1,0 +1,18 @@
+=== sudo ss -tulpn ===
+Netid State  Recv-Q Send-Q      Local Address:Port  Peer Address:PortProcess                                                
+udp   UNCONN 0      0              127.0.0.54:53         0.0.0.0:*    users:(("systemd-resolve",pid=333,fd=16))             
+udp   UNCONN 0      0           127.0.0.53%lo:53         0.0.0.0:*    users:(("systemd-resolve",pid=333,fd=14))             
+udp   UNCONN 0      0      172.31.43.100%ens5:68         0.0.0.0:*    users:(("systemd-network",pid=469,fd=23))             
+udp   UNCONN 0      0               127.0.0.1:323        0.0.0.0:*    users:(("chronyd",pid=652,fd=5))                      
+udp   UNCONN 0      0                   [::1]:323           [::]:*    users:(("chronyd",pid=652,fd=6))                      
+tcp   LISTEN 0      4096              0.0.0.0:22         0.0.0.0:*    users:(("sshd",pid=918,fd=3),("systemd",pid=1,fd=171))
+tcp   LISTEN 0      4096              0.0.0.0:80         0.0.0.0:*    users:(("docker-proxy",pid=91970,fd=7))               
+tcp   LISTEN 0      4096           127.0.0.54:53         0.0.0.0:*    users:(("systemd-resolve",pid=333,fd=17))             
+tcp   LISTEN 0      4096        127.0.0.53%lo:53         0.0.0.0:*    users:(("systemd-resolve",pid=333,fd=15))             
+tcp   LISTEN 0      4096            127.0.0.1:45413      0.0.0.0:*    users:(("containerd",pid=2130,fd=14))                 
+tcp   LISTEN 0      4096                 [::]:22            [::]:*    users:(("sshd",pid=918,fd=4),("systemd",pid=1,fd=172))
+tcp   LISTEN 0      4096                 [::]:80            [::]:*    users:(("docker-proxy",pid=91978,fd=7))               
+
+=== docker ps ===
+CONTAINER ID   IMAGE        COMMAND                  CREATED             STATUS             PORTS                                 NAMES
+0b5b5fc9c07d   mysite:1.0   "/docker-entrypoint.…"   About an hour ago   Up About an hour   0.0.0.0:80->80/tcp, [::]:80->80/tcp   mysite
