@@ -20,7 +20,7 @@ docker run -d --name mysite --restart unless-stopped -p 80:80 mysite:1.0
 
 ```bash
 ssh -i portfolio-key.pem ubuntu@PUBLIC_IP
-git clone git@github.com:USER/REPO.git project
+git clone git@github.com:Taha-del-art/M.Taha-linux-fundamentals-70177703-.git project
 cd project
 chmod 750 scripts/*.sh
 ./scripts/deploy.sh
