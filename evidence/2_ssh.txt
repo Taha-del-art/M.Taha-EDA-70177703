@@ -1,2 +1,0 @@
-permitrootlogin no
-passwordauthentication no
