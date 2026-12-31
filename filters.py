@@ -1,121 +1,163 @@
 from pathlib import Path
-import pandas as pd
 import numpy as np
+import pandas as pd
 import streamlit as st
 
-DATA_DIR = Path(__file__).parent / "data"
+BASE_DIR = Path(__file__).resolve().parent
+
+DATA_FILES = {
+    "Customer Purchases": "customer_details.csv",
+    "E-Commerce Interactions": "E-commerece sales data 2024.csv",
+    "Product Catalog": "product_details.csv",
+}
+
+
+def _resolve_data_dir() -> Path:
+    candidates = [
+        BASE_DIR / "dashboard_project" / "data",
+        BASE_DIR / "data",
+        Path.cwd() / "dashboard_project" / "data",
+        Path.cwd() / "data",
+    ]
+    for path in candidates:
+        if (path / "E-commerece sales data 2024.csv").exists():
+            return path
+    return BASE_DIR / "dashboard_project" / "data"
+
+
+def _clean_numeric_series(series: pd.Series) -> pd.Series:
+    if pd.api.types.is_numeric_dtype(series):
+        return pd.to_numeric(series, errors="coerce")
+    cleaned = series.astype(str).str.replace(r"[^0-9.\-]", "", regex=True)
+    return pd.to_numeric(cleaned, errors="coerce")
+
 
 @st.cache_data
-def load_and_clean_data():
-    sales = pd.read_csv(DATA_DIR / "E-commerece sales data 2024.csv")
-    customers = pd.read_csv(DATA_DIR / "customer_details.csv")
-    products = pd.read_csv(DATA_DIR / "product_details.csv")
+def load_dataset(dataset_name: str) -> pd.DataFrame:
+    data_dir = _resolve_data_dir()
+    file_path = data_dir / DATA_FILES[dataset_name]
+    df = pd.read_csv(file_path)
 
-    # Standardize column names (spaces -> underscores, strip)
-    for d in (sales, customers, products):
-        d.columns = d.columns.str.strip().str.replace(" ", "_").str.replace("-", "_")
+    drop_cols = [c for c in df.columns if str(c).startswith("Unnamed:") and df[c].isna().all()]
+    if drop_cols:
+        df = df.drop(columns=drop_cols)
 
-    # Auto-detect merge keys (case-insensitive)
-    def find_col(df, candidates):
-        lower_map = {c.lower(): c for c in df.columns}
-        for cand in candidates:
-            if cand.lower() in lower_map:
-                return lower_map[cand.lower()]
-        return None
+    df = df.drop_duplicates().copy()
 
-    # Merge customers if common key exists
-    cust_key_s = find_col(sales, ["user_id", "customer_id"])
-    cust_key_c = find_col(customers, ["user_id", "customer_id"])
-    df = sales.copy()
-    if cust_key_s and cust_key_c:
-        df = df.merge(customers, left_on=cust_key_s, right_on=cust_key_c, how="left", suffixes=("", "_cust"))
+    if dataset_name == "E-Commerce Interactions":
+        if "Time stamp" in df.columns:
+            df["Time stamp"] = pd.to_datetime(df["Time stamp"], errors="coerce")
+        if "Interaction type" in df.columns:
+            df["Interaction type"] = df["Interaction type"].fillna("Unknown").astype(str).str.strip()
+    elif dataset_name == "Customer Purchases":
+        for col in ["Purchase Amount (USD)", "Review Rating", "Previous Purchases", "Age"]:
+            if col in df.columns:
+                df[col] = _clean_numeric_series(df[col])
+    elif dataset_name == "Product Catalog":
+        for col in ["List Price", "Selling Price"]:
+            if col in df.columns:
+                df[col] = _clean_numeric_series(df[col])
+        if "Category" in df.columns:
+            df["Category"] = df["Category"].fillna("Uncategorized").astype(str).str.strip()
 
-    # Merge products if common key exists
-    prod_key_s = find_col(df, ["product_id", "uniq_id"])
-    prod_key_p = find_col(products, ["product_id", "uniq_id", "Uniq_Id"])
-    if prod_key_s and prod_key_p:
-        df = df.merge(products, left_on=prod_key_s, right_on=prod_key_p, how="left", suffixes=("", "_prod"))
-
-    # Clean duplicates & missing values
-    df = df.drop_duplicates()
-
-    # Parse any date-like column
-    for col in df.columns:
-        if "date" in col.lower() or "time" in col.lower():
-            parsed = pd.to_datetime(df[col], errors="coerce")
-            if parsed.notna().sum() > 0:
-                df[col] = parsed
-
-    # Clean price/numeric-looking object columns (e.g., "$25.99")
-    for col in df.select_dtypes(include="object").columns:
-        if any(k in col.lower() for k in ["price", "amount", "cost", "total", "sales", "purchase"]):
-            cleaned = df[col].astype(str).str.replace(r"[^0-9.\-]", "", regex=True)
-            num = pd.to_numeric(cleaned, errors="coerce")
-            if num.notna().sum() > len(df) * 0.5:
-                df[col] = num
-
-    # Fill remaining missing values simply
     for col in df.select_dtypes(include=[np.number]).columns:
-        df[col] = df[col].fillna(df[col].median())
+        if df[col].notna().any():
+            df[col] = df[col].fillna(df[col].median())
     for col in df.select_dtypes(include=["object", "category"]).columns:
         df[col] = df[col].fillna("Unknown").astype(str)
 
     return df
 
 
-def render_sidebar_filters(df: pd.DataFrame) -> pd.DataFrame:
-    st.sidebar.header("Dashboard Filters")
+# Backward-compatible alias in case app.py calls load_and_clean_data()
+@st.cache_data
+def load_and_clean_data() -> pd.DataFrame:
+    return load_dataset("Customer Purchases")
 
-    if st.sidebar.button("Reset / Clear Filters"):
-        st.session_state.clear()
+
+def render_filters(df: pd.DataFrame, dataset_name: str = "Customer Purchases") -> pd.DataFrame:
+    st.sidebar.header("Filters")
+
+    if st.sidebar.button("Reset / Clear Filters", use_container_width=True):
+        for k in list(st.session_state.keys()):
+            if k.startswith("flt_"):
+                del st.session_state[k]
         st.rerun()
 
     filtered = df.copy()
 
-    # 1. Search / Text Filter
-    search_text = st.sidebar.text_input("Search Keyword", value="")
-    if search_text.strip():
+    search_q = st.sidebar.text_input("Search Keyword", key=f"flt_search_{dataset_name}")
+    if search_q.strip():
         mask = filtered.astype(str).apply(
-            lambda r: r.str.contains(search_text.strip(), case=False, na=False).any(), axis=1
+            lambda r: r.str.contains(search_q.strip(), case=False, na=False).any(),
+            axis=1,
         )
         filtered = filtered[mask]
 
-    # 2. Date / Time Range Filter
-    date_cols = list(filtered.select_dtypes(include=["datetime64[ns]", "datetime64"]).columns)
+    date_cols = [
+        c for c in filtered.columns
+        if pd.api.types.is_datetime64_any_dtype(filtered[c]) and filtered[c].notna().any()
+    ]
     if date_cols:
         dcol = date_cols[0]
-        min_d = filtered[dcol].dropna().min().date()
-        max_d = filtered[dcol].dropna().max().date()
-        date_range = st.sidebar.date_input(f"Date Range ({dcol})", value=(min_d, max_d), min_value=min_d, max_value=max_d)
-        if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
-            start_d, end_d = date_range
-            filtered = filtered[(filtered[dcol].dt.date >= start_d) & (filtered[dcol].dt.date <= end_d)]
+        min_d = filtered[dcol].min().date()
+        max_d = filtered[dcol].max().date()
+        picked = st.sidebar.date_input(
+            f"Date Range ({dcol})",
+            value=(min_d, max_d),
+            min_value=min_d,
+            max_value=max_d,
+            key=f"flt_date_{dataset_name}",
+        )
+        if isinstance(picked, (tuple, list)) and len(picked) == 2:
+            start_d, end_d = picked
+            valid_dates = filtered[dcol].notna()
+            filtered = filtered[
+                valid_dates
+                & (filtered[dcol].dt.date >= start_d)
+                & (filtered[dcol].dt.date <= end_d)
+            ]
 
-    # 3. Category Filter (dropdown)
-    cat_cols = [c for c in filtered.select_dtypes(include=["object", "category"]).columns if 2 <= filtered[c].nunique() <= 50]
+    cat_cols = [
+        c for c in filtered.select_dtypes(include=["object", "category"]).columns
+        if 2 <= filtered[c].nunique() <= 40
+    ]
     if cat_cols:
-        primary_cat = cat_cols[0]
-        opts = ["All"] + sorted(filtered[primary_cat].unique().tolist())
-        selected_cat = st.sidebar.selectbox(f"Category ({primary_cat})", opts)
+        c1 = cat_cols[0]
+        options = ["All"] + sorted(filtered[c1].unique().tolist())
+        selected_cat = st.sidebar.selectbox(f"Category ({c1})", options, key=f"flt_cat_{dataset_name}")
         if selected_cat != "All":
-            filtered = filtered[filtered[primary_cat] == selected_cat]
+            filtered = filtered[filtered[c1] == selected_cat]
 
-    # 4. Multi-Select Filter
     if len(cat_cols) > 1:
-        multi_col = cat_cols[1]
-        multi_opts = sorted(filtered[multi_col].unique().tolist())
-        selected_multi = st.sidebar.multiselect(f"Multi-Select ({multi_col})", multi_opts, default=multi_opts)
+        c2 = cat_cols[1]
+        multi_opts = sorted(filtered[c2].unique().tolist())
+        selected_multi = st.sidebar.multiselect(
+            f"Multi-Select ({c2})",
+            options=multi_opts,
+            default=multi_opts[: min(10, len(multi_opts))],
+            key=f"flt_multi_{dataset_name}",
+        )
         if selected_multi:
-            filtered = filtered[filtered[multi_col].isin(selected_multi)]
+            filtered = filtered[filtered[c2].isin(selected_multi)]
 
-    # 5. Numerical Range Slider
-    num_cols = list(filtered.select_dtypes(include=[np.number]).columns)
+    num_cols = [c for c in filtered.select_dtypes(include=[np.number]).columns if filtered[c].notna().any()]
     if num_cols:
         ncol = num_cols[0]
-        min_v = float(filtered[ncol].min()) if len(filtered) else 0.0
-        max_v = float(filtered[ncol].max()) if len(filtered) else 1.0
+        min_v = float(filtered[ncol].min())
+        max_v = float(filtered[ncol].max())
         if min_v < max_v:
-            v_range = st.sidebar.slider(f"Range ({ncol})", min_v, max_v, (min_v, max_v))
-            filtered = filtered[(filtered[ncol] >= v_range[0]) & (filtered[ncol] <= v_range[1])]
+            low, high = st.sidebar.slider(
+                f"Range ({ncol})",
+                min_value=min_v,
+                max_value=max_v,
+                value=(min_v, max_v),
+                key=f"flt_num_{dataset_name}",
+            )
+            filtered = filtered[(filtered[ncol] >= low) & (filtered[ncol] <= high)]
 
     return filtered
+
+
+def render_sidebar_filters(df: pd.DataFrame) -> pd.DataFrame:
+    return render_filters(df, "Customer Purchases")
